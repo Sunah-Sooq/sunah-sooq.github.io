@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sunah Sooq | Verify your pack</title>
+<meta name="robots" content="noindex">
+<style>
+  :root { --g:#1f5f3f; --bg:#f7f5ef; --ink:#222; --mut:#666; --line:#ddd6c6; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width:440px; margin:0 auto; padding:40px 20px; }
+  h1 { font-size:26px; margin:0 0 4px; color:var(--g); letter-spacing:.5px; }
+  p.sub { margin:0 0 28px; color:var(--mut); }
+  label { display:block; font-weight:600; margin-bottom:6px; }
+  input { width:100%; font-size:20px; padding:12px; border:1px solid var(--line); border-radius:8px; text-transform:uppercase; letter-spacing:1px; background:#fff; }
+  input:focus { outline:2px solid var(--g); border-color:var(--g); }
+  button { width:100%; margin-top:12px; padding:14px; font-size:17px; font-weight:600; color:#fff; background:var(--g); border:0; border-radius:8px; cursor:pointer; }
+  button:disabled { opacity:.6; }
+  .hint { font-size:13px; color:var(--mut); margin-top:6px; }
+  #out { margin-top:24px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:10px; padding:18px; }
+  .ok { border-left:5px solid var(--g); }
+  .bad { border-left:5px solid #b3261e; }
+  .row { padding:8px 0; border-bottom:1px solid #eee; }
+  .row:last-child { border-bottom:0; }
+  .k { font-size:12px; text-transform:uppercase; color:var(--mut); letter-spacing:.5px; }
+  .v { font-size:16px; margin-top:2px; white-space:pre-line; }
+  footer { margin-top:40px; font-size:13px; color:var(--mut); }
+  footer a { color:var(--g); }
+</style>
+</head>
+<body>
+<main>
+  <h1>SUNAH SOOQ</h1>
+  <p class="sub">Check your pack. Enter the batch number printed on the label.</p>
+
+  <form id="f" autocomplete="off">
+    <label for="b">Batch number</label>
+    <input id="b" name="b" required maxlength="40" placeholder="e.g. SS-2612-K7Q">
+    <div class="hint">Find it near the date of manufacture on the pack.</div>
+    <button id="go" type="submit">Check batch</button>
+  </form>
+
+  <div id="out" aria-live="polite"></div>
+
+  <footer>
+    Questions or complaints: <a href="tel:+917006135873">+91 70061 35873</a> &middot;
+    <a href="mailto:sooqsunah@gmail.com">sooqsunah@gmail.com</a><br>
+    Sunah Sooq, Bye Pass Road, Opp Stadium, Anantnag, J&amp;K 192101
+  </footer>
+</main>
+
+<script>
+const SALT = "sunahsooq-v1";
+const ITER = 200000;
+const LABELS = {
+  product:"Product", batch:"Batch number", mfg_date:"Date of manufacture",
+  best_before:"Best before", mfd_by:"Manufactured by", address:"Manufacturer address",
+  fssai_mfr:"Manufacturer FSSAI licence", packed_for:"Marketed by", fssai_brand:"Brand owner FSSAI", note:"Note"
+};
+const enc = new TextEncoder();
+const norm = s => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
+const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const hex = buf => [...new Uint8Array(buf)].map(x => x.toString(16).padStart(2,"0")).join("");
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+async function lookupId(b) {
+  return hex(await crypto.subtle.digest("SHA-256", enc.encode(SALT + "|id|" + b)));
+}
+async function keyFor(b) {
+  const base = await crypto.subtle.importKey("raw", enc.encode(b), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({name:"PBKDF2", salt:enc.encode(SALT), iterations:ITER, hash:"SHA-256"},
+    base, {name:"AES-GCM", length:256}, false, ["decrypt"]);
+}
+
+let DB = null;
+async function db() {
+  if (!DB) { const r = await fetch("batches.json", {cache:"no-store"}); DB = await r.json(); }
+  return DB;
+}
+
+async function check(raw) {
+  const out = document.getElementById("out"), go = document.getElementById("go");
+  const b = norm(raw);
+  if (!b) return;
+  go.disabled = true; go.textContent = "Checking…"; out.innerHTML = "";
+  try {
+    const data = await db();
+    const rec = data[await lookupId(b)];
+    if (!rec) {
+      out.innerHTML = `<div class="card bad"><b>Batch not found.</b><div class="v">Check the number and try again. If it still fails, call us. This pack may not be genuine.</div></div>`;
+      return;
+    }
+    const plain = await crypto.subtle.decrypt({name:"AES-GCM", iv:b64(rec.iv)}, await keyFor(b), b64(rec.ct));
+    const info = JSON.parse(new TextDecoder().decode(plain));
+    const rows = Object.keys(LABELS).filter(k => info[k]).map(k =>
+      `<div class="row"><div class="k">${LABELS[k]}</div><div class="v">${esc(info[k])}</div></div>`).join("");
+    out.innerHTML = `<div class="card ok"><b>&#10003; Genuine Sunah Sooq batch</b>${rows}</div>`;
+  } catch (e) {
+    out.innerHTML = `<div class="card bad"><b>Could not check right now.</b><div class="v">Please try again in a minute.</div></div>`;
+  } finally {
+    go.disabled = false; go.textContent = "Check batch";
+  }
+}
+
+document.getElementById("f").addEventListener("submit", e => { e.preventDefault(); check(document.getElementById("b").value); });
+const pre = new URLSearchParams(location.search).get("b");
+if (pre) { document.getElementById("b").value = pre; check(pre); }
+</script>
+</body>
+</html>
