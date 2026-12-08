@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sunah Sooq | Add batch (internal)</title>
+<meta name="robots" content="noindex, nofollow">
+<style>
+  body { font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:#f7f5ef; color:#222; margin:0; }
+  main { max-width:560px; margin:0 auto; padding:30px 20px; }
+  h1 { font-size:22px; color:#1f5f3f; }
+  label { display:block; font-weight:600; margin:14px 0 4px; font-size:14px; }
+  input, textarea { width:100%; box-sizing:border-box; font-size:15px; padding:10px; border:1px solid #ddd6c6; border-radius:6px; font-family:inherit; }
+  textarea.code { font-family:ui-monospace,Consolas,monospace; font-size:12px; height:220px; }
+  button { margin-top:16px; padding:12px 18px; font-size:15px; font-weight:600; color:#fff; background:#1f5f3f; border:0; border-radius:6px; cursor:pointer; }
+  .note { font-size:13px; color:#666; }
+  ol { font-size:14px; padding-left:20px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Add a batch (internal)</h1>
+  <p class="note">This page encrypts the batch details in your browser. Only someone who has the batch number can read them on the public site. Nothing is sent anywhere.</p>
+
+  <label>Batch number *</label><input id="batch" placeholder="SS-2612-K7Q">
+  <label>Product *</label><input id="product" value="Sunah Sooq Talbina">
+  <label>Date of manufacture</label><input id="mfg_date" placeholder="Dec 2026">
+  <label>Best before</label><input id="best_before" placeholder="Jun 2027">
+  <label>Manufactured by *</label><input id="mfd_by">
+  <label>Manufacturer address *</label><textarea id="address" rows="3"></textarea>
+  <label>Manufacturer FSSAI licence</label><input id="fssai_mfr">
+  <label>Marketed by</label><input id="packed_for" value="Sunah Sooq, Bye Pass Road, Opp Stadium, Anantnag, J&K 192101">
+  <label>Brand owner FSSAI</label><input id="fssai_brand" value="21026019000023">
+  <label>Note (optional)</label><input id="note">
+
+  <button id="make">Add batch</button>
+
+  <label>Updated batches.json (copy all of this)</label>
+  <textarea id="result" class="code" readonly></textarea>
+  <button id="copy" type="button">Copy</button>
+
+  <h2 style="font-size:16px">Then</h2>
+  <ol>
+    <li>Open <b>batches.json</b> in the GitHub repo and click the pencil (Edit).</li>
+    <li>Select all, paste, and click <b>Commit changes</b>.</li>
+    <li>The live site updates in about a minute.</li>
+  </ol>
+</main>
+<script>
+const SALT = "sunahsooq-v1", ITER = 200000, enc = new TextEncoder();
+const FIELDS = ["product","mfg_date","best_before","mfd_by","address","fssai_mfr","packed_for","fssai_brand","note"];
+const norm = s => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
+const hex = buf => [...new Uint8Array(buf)].map(x => x.toString(16).padStart(2,"0")).join("");
+const b64 = u => btoa(String.fromCharCode(...new Uint8Array(u)));
+
+async function lookupId(b) { return hex(await crypto.subtle.digest("SHA-256", enc.encode(SALT + "|id|" + b))); }
+async function keyFor(b) {
+  const base = await crypto.subtle.importKey("raw", enc.encode(b), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({name:"PBKDF2", salt:enc.encode(SALT), iterations:ITER, hash:"SHA-256"},
+    base, {name:"AES-GCM", length:256}, false, ["encrypt"]);
+}
+
+document.getElementById("make").onclick = async () => {
+  const raw = document.getElementById("batch").value.trim(), b = norm(raw);
+  if (!b || !document.getElementById("mfd_by").value.trim()) { alert("Batch number and manufacturer are required."); return; }
+  const info = { batch: raw.toUpperCase() };
+  FIELDS.forEach(f => { const v = document.getElementById(f).value.trim(); if (v) info[f] = v; });
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({name:"AES-GCM", iv}, await keyFor(b), enc.encode(JSON.stringify(info)));
+  let db = {};
+  try { db = await (await fetch("batches.json", {cache:"no-store"})).json(); } catch (e) {}
+  db[await lookupId(b)] = { iv: b64(iv), ct: b64(ct) };
+  document.getElementById("result").value = JSON.stringify(db, null, 2);
+};
+document.getElementById("copy").onclick = () => navigator.clipboard.writeText(document.getElementById("result").value);
+</script>
+</body>
+</html>
