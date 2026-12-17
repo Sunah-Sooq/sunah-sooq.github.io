@@ -94,9 +94,11 @@ async function check(raw) {
     }
     const plain = await crypto.subtle.decrypt({name:"AES-GCM", iv:b64(rec.iv)}, await keyFor(b), b64(rec.ct));
     const info = JSON.parse(new TextDecoder().decode(plain));
-    const rows = Object.keys(LABELS).filter(k => info[k]).map(k =>
+    const rows = Object.keys(LABELS).filter(k => k !== "brand" && info[k]).map(k =>
       `<div class="row"><div class="k">${LABELS[k]}</div><div class="v">${esc(info[k])}</div></div>`).join("");
-    out.innerHTML = `<div class="card ok"><b>&#10003; Genuine Sunah Sooq batch</b>${rows}</div>`;
+    const brand = info.brand ? esc(info.brand) : "Sunah Sooq";
+    document.querySelector("h1").textContent = (info.brand || "Sunah Sooq").toUpperCase();
+    out.innerHTML = `<div class="card ok"><b>&#10003; Genuine ${brand} batch</b>${rows}</div>`;
   } catch (e) {
     out.innerHTML = `<div class="card bad"><b>Could not check right now.</b><div class="v">Please try again in a minute.</div></div>`;
   } finally {
